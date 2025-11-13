@@ -1,0 +1,502 @@
+# Stacks Oracle Price Feed Consumer Contract
+
+A comprehensive oracle consumer smart contract for the Stacks blockchain that enables secure consumption of external price data from Chainlink and other oracle providers.
+
+## Overview
+
+This contract provides a robust infrastructure for managing multiple oracle price feeds with built-in security features, data freshness validation, historical tracking, and administrative controls.
+
+## Key Features
+
+- **Multi-Oracle Feed Support**: Register and manage multiple price feeds from different oracle providers
+- **Real-Time Price Data**: Consume current price data with automatic staleness protection
+- **Historical Data Storage**: Archive and retrieve historical price records by round
+- **Decimal Precision Handling**: Flexible decimal scaling and price conversion utilities
+- **Role-Based Access Control**: Granular permissions for oracle data updates
+- **Emergency Controls**: Circuit breaker functionality for critical situations
+- **Data Freshness Validation**: Automatic validation of price data recency
+
+## Architecture
+
+### Core Components
+
+1. **Feed Registry**: Main storage for oracle feed configurations and current prices
+2. **Historical Archive**: Time-series storage for historical price data
+3. **Permission System**: Access control for authorized oracle updaters
+4. **Validation Layer**: Comprehensive input validation and security checks
+
+## Configuration Constants
+
+| Constant | Value | Description |
+|----------|-------|-------------|
+| `MAXIMUM-DATA-STALENESS-IN-BLOCKS` | 144 | Maximum age of price data (~24 hours) |
+| `MAXIMUM-DECIMAL-PLACES-ALLOWED` | 18 | Maximum decimal precision supported |
+| `MINIMUM-VALID-PRICE-VALUE` | 1 | Minimum acceptable price value |
+| `DEFAULT-ORACLE-SERVICE-FEE-MICROSTX` | 1000000 | Default fee (1 STX in microSTX) |
+
+## Error Codes
+
+| Code | Error | Description |
+|------|-------|-------------|
+| u1001 | `ERR-UNAUTHORIZED-ACCESS` | Caller lacks required permissions |
+| u1002 | `ERR-INVALID-ORACLE-CONFIGURATION` | Invalid oracle configuration parameters |
+| u1003 | `ERR-DATA-TOO-STALE` | Price data exceeds freshness threshold |
+| u1004 | `ERR-INVALID-PRICE-VALUE` | Price value below minimum threshold |
+| u1005 | `ERR-ORACLE-FEED-NOT-FOUND` | Requested feed does not exist |
+| u1006 | `ERR-INSUFFICIENT-PAYMENT-AMOUNT` | Payment below required amount |
+| u1007 | `ERR-INVALID-ROUND-NUMBER` | Round number not sequential |
+| u1008 | `ERR-FEED-ALREADY-EXISTS` | Feed identifier already registered |
+| u1009 | `ERR-INVALID-DECIMAL-PRECISION` | Decimal places exceed maximum |
+| u1010 | `ERR-FEED-CURRENTLY-INACTIVE` | Feed or contract is paused |
+| u1011 | `ERR-INVALID-PRINCIPAL-ADDRESS` | Invalid principal address provided |
+| u1012 | `ERR-INVALID-FEED-IDENTIFIER` | Invalid feed identifier format |
+| u1013 | `ERR-INVALID-DESCRIPTION-TEXT` | Invalid description text format |
+
+## Public Functions
+
+### Feed Management
+
+#### `create-new-oracle-feed`
+Creates a new oracle price feed.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Unique feed identifier
+- `oracle-provider-principal-address` (principal): Oracle provider's address
+- `price-decimal-places-count` (uint): Number of decimal places
+- `feed-description-text-input` (string-ascii 64): Human-readable description
+
+**Returns:** `(ok feed-identifier)` or error
+
+**Requirements:**
+- Caller must be contract owner
+- Contract must not be paused
+- Feed identifier must be unique
+- Decimal places ≤ 18
+
+**Example:**
+```clarity
+(contract-call? .oracle-price-feed create-new-oracle-feed 
+  "BTC-USD" 
+  'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR
+  u8
+  "Bitcoin to USD Price Feed")
+```
+
+#### `update-oracle-price-data`
+Updates the price data for an existing feed.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed to update
+- `new-price-value-input` (uint): New price value
+- `round-identifier-input` (uint): Round number (must be sequential)
+
+**Returns:** `(ok {feed-id, price, round, timestamp})` or error
+
+**Requirements:**
+- Caller must have oracle update permission
+- Feed must be active
+- Round must be greater than previous round
+- Price must be ≥ minimum value
+
+**Example:**
+```clarity
+(contract-call? .oracle-price-feed update-oracle-price-data 
+  "BTC-USD" 
+  u4500000000000 
+  u1234)
+```
+
+### Data Consumption
+
+#### `get-current-price-data`
+Retrieves the current price data for a feed.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed identifier
+
+**Returns:** 
+```clarity
+(ok {
+  price-value: uint,
+  last-updated: uint,
+  round-number: uint,
+  decimal-places: uint,
+  provider-address: principal
+})
+```
+
+**Example:**
+```clarity
+(contract-call? .oracle-price-feed get-current-price-data "BTC-USD")
+```
+
+#### `get-price-data-by-round`
+Retrieves historical price data for a specific round.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed identifier
+- `round-identifier-input` (uint): Round number
+
+**Returns:**
+```clarity
+(ok {
+  price-value: uint,
+  timestamp: uint,
+  block-height: uint,
+  data-source: principal
+})
+```
+
+#### `get-feed-configuration-details`
+Retrieves complete feed configuration and metadata.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed identifier
+
+**Returns:** Complete feed configuration object
+
+#### `validate-data-freshness-status`
+Checks if a feed's data is fresh and valid.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed identifier
+
+**Returns:** `(ok bool)` - true if data is fresh
+
+### Price Utilities
+
+#### `get-scaled-price-value`
+Converts price to a different decimal precision.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed identifier
+- `target-decimal-places-count` (uint): Target decimal places
+
+**Returns:** `(ok scaled-price)` or error
+
+**Example:**
+```clarity
+;; Convert 8-decimal BTC price to 18-decimal format
+(contract-call? .oracle-price-feed get-scaled-price-value "BTC-USD" u18)
+```
+
+#### `convert-price-between-feeds`
+Calculates conversion rate between two feeds.
+
+**Parameters:**
+- `source-feed-identifier-input` (string-ascii 32): Source feed
+- `target-feed-identifier-input` (string-ascii 32): Target feed
+
+**Returns:**
+```clarity
+(ok {
+  conversion-rate: uint,
+  source-feed: string-ascii,
+  target-feed: string-ascii,
+  calculation-timestamp: uint
+})
+```
+
+### Access Control
+
+#### `grant-oracle-update-permission`
+Grants oracle update permission to an address.
+
+**Parameters:**
+- `updater-principal-address` (principal): Address to authorize
+
+**Returns:** `(ok principal)` or error
+
+**Requirements:** Caller must be contract owner
+
+#### `revoke-oracle-update-permission`
+Revokes oracle update permission from an address.
+
+**Parameters:**
+- `updater-principal-address` (principal): Address to revoke
+
+**Returns:** `(ok principal)` or error
+
+**Requirements:** Caller must be contract owner
+
+### Administrative Functions
+
+#### `modify-oracle-service-fee`
+Updates the oracle service fee.
+
+**Parameters:**
+- `new-service-fee-amount` (uint): New fee in microSTX
+
+**Returns:** `(ok fee-amount)` or error
+
+**Requirements:** Caller must be contract owner
+
+#### `adjust-confirmation-requirements`
+Updates the required confirmation blocks.
+
+**Parameters:**
+- `confirmation-blocks-count` (uint): Number of blocks required
+
+**Returns:** `(ok blocks)` or error
+
+**Requirements:** 
+- Caller must be contract owner
+- Value must be ≤ maximum staleness
+
+#### `suspend-oracle-feed`
+Temporarily disables a feed.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed to suspend
+
+**Returns:** `(ok feed-identifier)` or error
+
+**Requirements:** Caller must be contract owner
+
+#### `reactivate-oracle-feed`
+Re-enables a suspended feed.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed to reactivate
+
+**Returns:** `(ok feed-identifier)` or error
+
+**Requirements:**
+- Caller must be contract owner
+- Contract must not be paused
+
+#### `trigger-emergency-circuit-breaker`
+Activates emergency pause on entire contract.
+
+**Returns:** `(ok true)` or error
+
+**Requirements:** Caller must be contract owner
+
+**Effect:** Disables all feed updates and new feed creation
+
+#### `disable-emergency-circuit-breaker`
+Deactivates emergency pause.
+
+**Returns:** `(ok true)` or error
+
+**Requirements:** Caller must be contract owner
+
+### Information Functions
+
+#### `get-contract-configuration-summary`
+Returns current contract configuration.
+
+**Returns:**
+```clarity
+(ok {
+  contract-owner: principal,
+  service-fee: uint,
+  confirmation-blocks: uint,
+  max-staleness: uint,
+  total-feeds: uint,
+  emergency-paused: bool
+})
+```
+
+#### `get-feed-statistics-summary`
+Returns statistical information for a feed.
+
+**Parameters:**
+- `feed-identifier-input` (string-ascii 32): Feed identifier
+
+**Returns:**
+```clarity
+(ok {
+  feed-id: string-ascii,
+  total-updates: uint,
+  creation-block: uint,
+  active-status: bool,
+  last-update: uint,
+  current-round: uint
+})
+```
+
+## Data Structures
+
+### Feed Registry Entry
+```clarity
+{
+  oracle-provider-address: principal,
+  current-price-value: uint,
+  last-update-timestamp: uint,
+  latest-round-identifier: uint,
+  price-decimal-places: uint,
+  feed-description-text: (string-ascii 64),
+  feed-active-status: bool,
+  total-updates-count: uint,
+  feed-creation-block: uint
+}
+```
+
+### Historical Price Record
+```clarity
+{
+  recorded-price-value: uint,
+  update-timestamp: uint,
+  block-height-recorded: uint,
+  data-source-address: principal
+}
+```
+
+## Security Features
+
+### Access Control
+- Contract owner has exclusive rights to administrative functions
+- Oracle updaters require explicit permission grants
+- Role-based permission system prevents unauthorized updates
+
+### Data Validation
+- Feed identifiers must be alphanumeric (with dash/underscore)
+- Principal addresses validated against burn addresses
+- Price values must meet minimum thresholds
+- Round numbers must be sequential
+
+### Freshness Protection
+- Automatic staleness detection (default: 144 blocks)
+- Configurable confirmation requirements
+- Timestamp validation on all price queries
+
+### Emergency Controls
+- Circuit breaker for emergency situations
+- Individual feed suspension capability
+- Contract-wide pause functionality
+
+## Usage Examples
+
+### Setting Up a New Feed
+
+```clarity
+;; 1. Deploy contract (deployer gets oracle permissions automatically)
+
+;; 2. Create a new price feed
+(contract-call? .oracle-price-feed create-new-oracle-feed 
+  "ETH-USD" 
+  'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR
+  u8
+  "Ethereum to USD Price Feed")
+
+;; 3. Grant permission to oracle updater
+(contract-call? .oracle-price-feed grant-oracle-update-permission 
+  'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE)
+```
+
+### Updating Price Data
+
+```clarity
+;; Oracle updater submits new price
+(contract-call? .oracle-price-feed update-oracle-price-data 
+  "ETH-USD" 
+  u350000000000 ;; $3,500.00 with 8 decimals
+  u1)
+```
+
+### Consuming Price Data
+
+```clarity
+;; Get current price
+(match (contract-call? .oracle-price-feed get-current-price-data "ETH-USD")
+  success (let ((price (get price-value success)))
+            (ok price))
+  error (err error))
+
+;; Get historical price
+(contract-call? .oracle-price-feed get-price-data-by-round "ETH-USD" u1)
+
+;; Convert between feeds
+(contract-call? .oracle-price-feed convert-price-between-feeds 
+  "BTC-USD" 
+  "ETH-USD")
+```
+
+### Emergency Procedures
+
+```clarity
+;; Pause entire contract in emergency
+(contract-call? .oracle-price-feed trigger-emergency-circuit-breaker)
+
+;; Suspend individual feed
+(contract-call? .oracle-price-feed suspend-oracle-feed "BTC-USD")
+
+;; Resume operations
+(contract-call? .oracle-price-feed disable-emergency-circuit-breaker)
+(contract-call? .oracle-price-feed reactivate-oracle-feed "BTC-USD")
+```
+
+## Best Practices
+
+### For Contract Owners
+1. Regularly monitor feed activity and staleness
+2. Keep emergency contacts for circuit breaker activation
+3. Audit oracle updater permissions periodically
+4. Set appropriate confirmation requirements for your use case
+
+### For Oracle Updaters
+1. Update prices regularly to prevent staleness
+2. Ensure round numbers are sequential
+3. Validate price data before submission
+4. Monitor for update failures and alerts
+
+### For Data Consumers
+1. Always check response for errors before using price data
+2. Implement fallback mechanisms for stale data
+3. Consider using multiple feeds for critical applications
+4. Monitor feed freshness status regularly
+## Deployment Checklist
+
+- [ ] Review and configure constants for your network
+- [ ] Deploy contract and note deployer address
+- [ ] Verify deployer has oracle update permissions
+- [ ] Create initial oracle feeds
+- [ ] Grant permissions to oracle updaters
+- [ ] Test price updates and data retrieval
+- [ ] Configure monitoring and alerts
+- [ ] Document feed identifiers and configurations
+- [ ] Set up emergency response procedures
+- [ ] Perform security audit
+
+## Maintenance
+
+### Regular Tasks
+- Monitor feed update frequency
+- Check data freshness status
+- Review oracle updater activity
+- Audit access permissions
+- Update service fees if needed
+
+### Monitoring Metrics
+- Feed update frequency
+- Data staleness incidents
+- Failed update attempts
+- Permission changes
+- Emergency circuit breaker activations
+
+## Integration Guide
+
+### For DeFi Protocols
+
+```clarity
+;; Example: Using price feed in a lending protocol
+(define-read-only (get-collateral-value (asset-feed (string-ascii 32)) (amount uint))
+  (match (contract-call? .oracle-price-feed get-current-price-data asset-feed)
+    price-data 
+      (let ((price (get price-value price-data))
+            (decimals (get decimal-places price-data)))
+        (ok (* amount price)))
+    error (err u1000)))
+```
+
+### For Trading Platforms
+
+```clarity
+;; Example: Getting conversion rate for trading pair
+(define-read-only (get-trading-rate (base-asset (string-ascii 32)) 
+                                     (quote-asset (string-ascii 32)))
+  (contract-call? .oracle-price-feed convert-price-between-feeds 
+    base-asset 
+    quote-asset))
+```
